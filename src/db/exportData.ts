@@ -1,5 +1,5 @@
 import { db } from './index'
-import { categoryName } from './categories'
+import { categoryName, rootCategoryId } from './categories'
 import { toMajor } from '../utils/money'
 import { formatTime, isoDateOnly } from '../utils/format'
 
@@ -24,7 +24,9 @@ export async function exportCsv(): Promise<void> {
     db.accounts.toArray(),
   ])
   const accName = new Map(accounts.map(a => [a.id, a.name]))
-  const head = ['Дата', 'Время', 'Тип', 'Сумма', 'Валюта', 'Категория', 'Счёт', 'Счёт зачисления', 'Название', 'Комментарий', 'Вне статистики']
+  // «Раздел» рядом с «Категорией»: операция хранит подкатегорию («Пятёрочка»),
+  // и без колонки с разделом сводную по продуктам в Excel не собрать
+  const head = ['Дата', 'Время', 'Тип', 'Сумма', 'Валюта', 'Раздел', 'Категория', 'Счёт', 'Счёт зачисления', 'Название', 'Комментарий', 'Вне статистики']
   const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
   const rows = txs.map(t => [
     // дата и время МЕСТНЫЕ и в отдельных колонках: сырую ISO-строку
@@ -35,6 +37,7 @@ export async function exportCsv(): Promise<void> {
     t.type === 'expense' ? 'Расход' : t.type === 'income' ? 'Доход' : 'Перевод',
     toMajor(t.amount).toFixed(2).replace('.', ','),
     'RUB',
+    categoryName(rootCategoryId(t.categoryId)),
     categoryName(t.categoryId),
     accName.get(t.accountId) ?? t.accountId,
     t.toAccountId ? (accName.get(t.toAccountId) ?? t.toAccountId) : '',

@@ -1,4 +1,4 @@
-import { getCategory } from '../db/categories'
+import { inCategory, isEssential, rootCategoryId } from '../db/categories'
 import type { Budget, Minor, Range, Transaction } from '../types'
 import { periodProgress } from './period'
 import { dateKey, isoDateOnly } from './format'
@@ -26,7 +26,9 @@ export function totals(txs: Transaction[]): Totals {
     if (t.type === 'income') { income += t.amount; continue }
     if (t.type !== 'expense') continue
     expense += t.amount
-    if (getCategory(t.categoryId)?.essential) essential += t.amount
+    // признак берётся с учётом раздела: «Пятёрочка» обязательна так же,
+    // как «Продукты», внутри которых она лежит
+    if (isEssential(t.categoryId)) essential += t.amount
     else discretionary += t.amount
   }
   return {
@@ -43,36 +45,72 @@ export interface CategoryRow {
   count: number
   /** изменение к прошлому периоду, % */
   delta: number | null
+  /** подкатегории внутри раздела, по убыванию суммы; пусто, если их нет */
+  children: CategoryRow[]
 }
 
+/**
+ * Расходы по разделам. Операции ВСЕГДА сворачиваются к разделу верхнего уровня
+ * (`rootCategoryId`): трата в «Пятёрочке» считается «Продуктами», покупка
+ * на Озоне — «Товарами». Иначе магазины торчали бы в разрезе наравне с
+ * разделами и дробили картину — ровно то, ради чего и заведена вложенность.
+ *
+ * Конкретика не теряется: внутри строки лежат `children` — та же раскладка
+ * по подкатегориям, с долей ВНУТРИ раздела (а не от всех расходов), чтобы
+ * «Магнит — 60%» читалось как «60% продуктовых трат».
+ */
 export function byCategory(txs: Transaction[], prev: Transaction[] = []): CategoryRow[] {
+  interface Agg { amount: number; count: number; kids: Map<string, { amount: number; count: number }> }
+
   const agg = (list: Transaction[]) => {
-    const m = new Map<string, { amount: number; count: number }>()
+    const m = new Map<string, Agg>()
     for (const t of statsOnly(list)) {
       if (t.type !== 'expense') continue
-      const cur = m.get(t.categoryId) ?? { amount: 0, count: 0 }
+      const root = rootCategoryId(t.categoryId)
+      const cur = m.get(root) ?? { amount: 0, count: 0, kids: new Map() }
       cur.amount += t.amount; cur.count++
-      m.set(t.categoryId, cur)
+      if (t.categoryId !== root) {
+        const k = cur.kids.get(t.categoryId) ?? { amount: 0, count: 0 }
+        k.amount += t.amount; k.count++
+        cur.kids.set(t.categoryId, k)
+      }
+      m.set(root, cur)
     }
     return m
   }
   const now = agg(txs), before = agg(prev)
   const total = [...now.values()].reduce((s, v) => s + v.amount, 0)
+  // тай-брейк по id: при равных суммах порядок иначе зависит от порядка вставки
+  // в Map и «плавает» между перерисовками
+  const byAmount = (a: CategoryRow, b: CategoryRow) =>
+    b.amount - a.amount || a.categoryId.localeCompare(b.categoryId)
 
   return [...now.entries()]
     .map(([categoryId, v]) => {
       const p = before.get(categoryId)?.amount ?? 0
+      const prevKids = before.get(categoryId)?.kids
       return {
         categoryId,
         amount: v.amount,
         count: v.count,
         share: total > 0 ? (v.amount / total) * 100 : 0,
         delta: p > 0 ? ((v.amount - p) / p) * 100 : null,
+        children: [...v.kids.entries()]
+          .map(([id, k]) => {
+            const kp = prevKids?.get(id)?.amount ?? 0
+            return {
+              categoryId: id,
+              amount: k.amount,
+              count: k.count,
+              share: v.amount > 0 ? (k.amount / v.amount) * 100 : 0,
+              delta: kp > 0 ? ((k.amount - kp) / kp) * 100 : null,
+              children: [],
+            }
+          })
+          .sort(byAmount),
       }
     })
-    // тай-брейк по id: при равных суммах порядок иначе зависит от порядка вставки
-    // в Map и «плавает» между перерисовками
-    .sort((a, b) => b.amount - a.amount || a.categoryId.localeCompare(b.categoryId))
+    .sort(byAmount)
 }
 
 export interface BiggestExpense {
@@ -289,9 +327,13 @@ export function byDayBlocks(txs: Transaction[]): DayBlock[] {
       day.income += t.amount
     } else {
       day.expense += t.amount
-      const c = day.cats.get(t.categoryId) ?? { amount: 0, count: 0 }
+      // раздел, а не конкретный магазин: иначе один поход за продуктами
+      // в двух сетях давал бы в дне две строки вместо одной, и разрез «Дни»
+      // не сходился бы с разрезом «Категории»
+      const root = rootCategoryId(t.categoryId)
+      const c = day.cats.get(root) ?? { amount: 0, count: 0 }
       c.amount += t.amount; c.count++
-      day.cats.set(t.categoryId, c)
+      day.cats.set(root, c)
     }
     map.set(key, day)
   }
@@ -334,14 +376,16 @@ export interface BudgetRow {
 }
 
 export function budgetRows(budgets: Budget[], txs: Transaction[], range: Range): BudgetRow[] {
-  const spentBy = new Map<string, number>()
-  for (const t of statsOnly(txs)) {
-    if (t.type !== 'expense') continue
-    spentBy.set(t.categoryId, (spentBy.get(t.categoryId) ?? 0) + t.amount)
-  }
+  const expenses = statsOnly(txs).filter(t => t.type === 'expense')
   const pace = periodProgress(range)
   return budgets.map(b => {
-    const spent = spentBy.get(b.categoryId) ?? 0
+    // Лимит на раздел ловит и траты в его подкатегориях: бюджет на «Продукты»
+    // обязан считать поход в «Магнит». Поэтому сумма берётся по `inCategory`,
+    // а не по совпадению id — иначе лимит на разделе показывал бы ноль,
+    // а весь расход уходил бы мимо него.
+    const spent = expenses
+      .filter(t => inCategory(t.categoryId, b.categoryId))
+      .reduce((s, t) => s + t.amount, 0)
     const pct = b.amount > 0 ? (spent / b.amount) * 100 : 0
     const status: BudgetRow['status'] =
       pct > 100 ? 'over' : pct > pace * 100 + 10 ? 'warn' : 'ok'
@@ -386,15 +430,24 @@ export interface Anomaly { categoryId: string; amount: Minor; baseline: Minor; d
  */
 export function anomalies(current: Transaction[], history: Transaction[][]): Anomaly[] {
   if (!history.length) return []
+  // Сравниваем разделы, а не магазины: «в этом месяце ходил в Чижик вместо
+  // Пятёрочки» — это не всплеск трат, а смена сети, и на уровне подкатегорий
+  // он выглядел бы как рост с нуля в каждом втором месяце.
   const cur = new Map<string, number>()
   for (const t of statsOnly(current)) {
-    if (t.type === 'expense') cur.set(t.categoryId, (cur.get(t.categoryId) ?? 0) + t.amount)
+    if (t.type === 'expense') {
+      const k = rootCategoryId(t.categoryId)
+      cur.set(k, (cur.get(k) ?? 0) + t.amount)
+    }
   }
   const base = new Map<string, number[]>()
   for (const period of history) {
     const m = new Map<string, number>()
     for (const t of statsOnly(period)) {
-      if (t.type === 'expense') m.set(t.categoryId, (m.get(t.categoryId) ?? 0) + t.amount)
+      if (t.type === 'expense') {
+        const k = rootCategoryId(t.categoryId)
+        m.set(k, (m.get(k) ?? 0) + t.amount)
+      }
     }
     for (const [k, v] of m) base.set(k, [...(base.get(k) ?? []), v])
   }
@@ -418,17 +471,35 @@ export function anomalies(current: Transaction[], history: Transaction[][]): Ano
  * Подписки: один и тот же заголовок, близкая сумма, интервал 26–35 дней,
  * минимум три повтора.
  */
-export interface Subscription { title: string; amount: Minor; categoryId: string; lastDate: string; count: number }
+export interface Subscription {
+  /**
+   * Ключ группы — `название|сумма с точностью до десятков рублей`. По нему
+   * строка раскрывается в свои операции: по одному названию их брать нельзя,
+   * потому что группировка идёт ЕЩЁ И по сумме, и «Яндекс Плюс» за 299 и за
+   * 399 — это две строки, а в список попадали операции обеих.
+   */
+  key: string
+  title: string
+  amount: Minor
+  categoryId: string
+  lastDate: string
+  count: number
+}
+
+/** Тот же ключ, что собирает `detectSubscriptions`, — чтобы строка и её операции сходились. */
+export function subscriptionKey(t: Transaction): string {
+  return `${t.title.trim().toLowerCase()}|${Math.round(t.amount / 1000)}`
+}
 
 export function detectSubscriptions(allTxs: Transaction[]): Subscription[] {
   const groups = new Map<string, Transaction[]>()
   for (const t of statsOnly(allTxs)) {
     if (t.type !== 'expense') continue
-    const key = `${t.title.trim().toLowerCase()}|${Math.round(t.amount / 1000)}`
+    const key = subscriptionKey(t)
     if (!key.startsWith('|')) groups.set(key, [...(groups.get(key) ?? []), t])
   }
   const out: Subscription[] = []
-  for (const list of groups.values()) {
+  for (const [key, list] of groups) {
     if (list.length < 3) continue
     const sorted = [...list].sort((a, b) => a.date.localeCompare(b.date))
     const gaps: number[] = []
@@ -439,6 +510,7 @@ export function detectSubscriptions(allTxs: Transaction[]): Subscription[] {
     if (avgGap < 26 || avgGap > 35) continue
     const last = sorted[sorted.length - 1]
     out.push({
+      key,
       title: last.title || 'Без названия',
       amount: Math.round(sorted.reduce((s, t) => s + t.amount, 0) / sorted.length),
       categoryId: last.categoryId,

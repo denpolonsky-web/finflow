@@ -96,7 +96,7 @@ export function ReportsView(ctx: ViewCtx) {
       title: label,
       subtitle: `${title} · ${range.label} · ${money ? formatMoney(value) : value}`,
       source: 'period',
-      categoryId: groupBy === 'category' ? key : undefined,
+      categoryId: groupBy === 'category' || groupBy === 'subcategory' ? key : undefined,
       match: t => keyOf(t, groupBy) === key,
     })
   }

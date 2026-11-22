@@ -3,7 +3,7 @@ import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Line, LineChart,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts'
-import { categoryColor, categoryName } from '../../db/categories'
+import { categoryColor, categoryName, inCategory } from '../../db/categories'
 import { CategoryIcon } from '../ui/CategoryIcon'
 import { ChartTooltip } from '../ui/ChartTooltip'
 import { Segmented } from '../ui/Segmented'
@@ -172,7 +172,9 @@ export function OverviewView(ctx: ViewCtx) {
                   subtitle: `${range.label} · ${formatMoney(c.amount)}`,
                   source: 'period',
                   categoryId: c.categoryId,
-                  match: x => x.categoryId === c.categoryId,
+                  // раздел забирает и свои подкатегории: строка «Продукты»
+                  // обязана открыть в том числе траты в «Магните»
+                  match: x => inCategory(x.categoryId, c.categoryId),
                 })}>
                 <div className="flex items-center justify-between mb-1 gap-2">
                   <p className="text-text-primary text-sm flex items-center gap-1.5 min-w-0">
@@ -189,6 +191,14 @@ export function OverviewView(ctx: ViewCtx) {
                   <div className="h-full rounded-full transition-all"
                     style={{ width: `${Math.max(2, c.share)}%`, background: categoryColor(c.categoryId) }} />
                 </div>
+                {/* из чего сложился раздел: самые крупные магазины внутри него */}
+                {c.children.length > 0 && (
+                  <p className="text-text-secondary text-[11px] mt-1 truncate">
+                    {c.children.slice(0, 3)
+                      .map(k => `${categoryName(k.categoryId)} ${k.share.toFixed(0)}%`)
+                      .join(' · ')}
+                  </p>
+                )}
               </button>
             ))}
           </div>

@@ -33,3 +33,14 @@ dist-ssr
 .vercel
 __MACOSX
 v1/
+
+# local env
+.env
+.env.local
+.env.*.local
+
+# os / build junk
+.DS_Store
+__MACOSX/
+dist/
+*.zip

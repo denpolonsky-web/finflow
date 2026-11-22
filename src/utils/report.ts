@@ -1,4 +1,4 @@
-import { categoryColor, categoryName } from '../db/categories'
+import { categoryColor, categoryName, expandCategoryIds, rootCategoryId } from '../db/categories'
 import { toMajor } from './money'
 import { formatTime, isoDateOnly } from './format'
 import type { Account, Minor, Profile, Transaction, TransactionType } from '../types'
@@ -9,7 +9,7 @@ import type { Account, Minor, Profile, Transaction, TransactionType } from '../t
  */
 
 export type Metric = 'expense' | 'income' | 'net' | 'count' | 'avg'
-export type GroupBy = 'category' | 'account' | 'profile' | 'type' | 'day' | 'week' | 'month' | 'weekday'
+export type GroupBy = 'category' | 'subcategory' | 'account' | 'profile' | 'type' | 'day' | 'week' | 'month' | 'weekday'
 export type ChartKind = 'bar' | 'line' | 'area' | 'pie' | 'table'
 
 export const METRICS: { id: Metric; label: string }[] = [
@@ -22,6 +22,8 @@ export const METRICS: { id: Metric; label: string }[] = [
 
 export const GROUPS: { id: GroupBy; label: string }[] = [
   { id: 'category', label: 'Категория' },
+  // разрез без свёртки к разделу: нужен, когда интересны именно магазины
+  { id: 'subcategory', label: 'Подкатегория' },
   { id: 'account', label: 'Счёт' },
   { id: 'profile', label: 'Профиль' },
   { id: 'type', label: 'Тип' },
@@ -46,6 +48,7 @@ export const CHARTS: { id: ChartKind; label: string }[] = [
  */
 export const GROUP_PHRASE: Record<GroupBy, string> = {
   category: 'по категориям',
+  subcategory: 'по подкатегориям',
   account: 'по счетам',
   profile: 'по профилям',
   type: 'по типу операции',
@@ -90,16 +93,21 @@ export function normalizeFilters(raw: Partial<ReportFilters> | null | undefined)
 
 export function applyFilters(txs: Transaction[], f: ReportFilters): Transaction[] {
   const q = f.search.trim().toLowerCase()
+  const include = expandCategoryIds(f.categoryIds)
+  const exclude = expandCategoryIds(f.excludeCategoryIds)
   return txs.filter(t => {
     if (!f.includeExcluded && t.excludeFromStats) return false
     if (f.types.length && !f.types.includes(t.type)) return false
     if (f.accountIds.length
       && !f.accountIds.includes(t.accountId)
       && !(t.toAccountId && f.accountIds.includes(t.toAccountId))) return false
-    if (f.categoryIds.length && !f.categoryIds.includes(t.categoryId)) return false
+    // Раздел в условии означает и все его подкатегории: выбрав «Товары»,
+    // человек ждёт в выборке Озон и ВБ, а операции хранят подкатегорию.
+    // Списки разворачиваются один раз на вызов, а не на каждую операцию.
+    if (include.length && !include.includes(t.categoryId)) return false
     // исключение проверяется ПОСЛЕ включения: если категория названа в обоих
     // списках, побеждает исключение — так понятнее, чем молча игнорировать
-    if (f.excludeCategoryIds.length && f.excludeCategoryIds.includes(t.categoryId)) return false
+    if (exclude.length && exclude.includes(t.categoryId)) return false
     if (f.profileIds.length && !f.profileIds.includes(t.profileId ?? '')) return false
     if (f.minAmount != null && t.amount < f.minAmount) return false
     if (f.maxAmount != null && t.amount > f.maxAmount) return false
@@ -180,7 +188,10 @@ export interface LookupMaps {
 export function keyOf(t: Transaction, by: GroupBy): string {
   const d = new Date(t.date)
   switch (by) {
-    case 'category': return t.categoryId
+    // «Категория» — это РАЗДЕЛ: трата в «Пятёрочке» считается «Продуктами».
+    // Конкретный магазин доступен отдельным разрезом «Подкатегория».
+    case 'category': return rootCategoryId(t.categoryId)
+    case 'subcategory': return t.categoryId
     case 'account': return t.accountId
     case 'profile': return t.profileId ?? ''
     case 'type': return t.type
@@ -193,7 +204,8 @@ export function keyOf(t: Transaction, by: GroupBy): string {
 
 function labelOf(key: string, by: GroupBy, maps: LookupMaps): string {
   switch (by) {
-    case 'category': return categoryName(key)
+    case 'category':
+    case 'subcategory': return categoryName(key)
     case 'account': return maps.accounts.find(a => a.id === key)?.name ?? 'Удалённый счёт'
     case 'profile': return key ? (maps.profiles.find(p => p.id === key)?.name ?? 'Удалённый профиль') : 'Без профиля'
     case 'type': return key === 'expense' ? 'Расход' : key === 'income' ? 'Доход' : 'Перевод'
@@ -205,7 +217,7 @@ function labelOf(key: string, by: GroupBy, maps: LookupMaps): string {
 }
 
 function colorOf(key: string, by: GroupBy, maps: LookupMaps, i: number): string {
-  if (by === 'category') return categoryColor(key)
+  if (by === 'category' || by === 'subcategory') return categoryColor(key)
   if (by === 'account') return maps.accounts.find(a => a.id === key)?.color ?? '#6C63FF'
   if (by === 'profile') return maps.profiles.find(p => p.id === key)?.color ?? '#6C63FF'
   const palette = ['#6C63FF', '#00C896', '#FF8C42', '#E91E63', '#03A9F4', '#9C27B0', '#8BC34A']
@@ -216,7 +228,7 @@ function colorOf(key: string, by: GroupBy, maps: LookupMaps, i: number): string 
 // Агрегация
 // ─────────────────────────────────────────────────────────────────────────────
 
-interface Bucket { expense: number; income: number; count: number; expenseCount: number }
+interface Bucket { expense: number; income: number; count: number; expenseCount: number; incomeCount: number }
 
 export interface ReportRow {
   key: string
@@ -230,6 +242,18 @@ export interface ReportRow {
   share: number
   /** изменение к сравниваемому периоду, % — null, если сравнения нет или база пустая */
   delta: number | null
+}
+
+/**
+ * Сколько операций стоит за строкой ИМЕННО ЭТОГО показателя. Раньше всегда
+ * возвращалось `b.count` — все операции разреза, — и в разделе «Доходы»
+ * рядом с зарплатой стояло число, куда затесались расходы той же категории:
+ * сумма по доходам, а счётчик по всему подряд.
+ */
+function metricCount(b: Bucket, metric: Metric): number {
+  if (metric === 'expense' || metric === 'avg') return b.expenseCount
+  if (metric === 'income') return b.incomeCount
+  return b.count
 }
 
 function metricValue(b: Bucket, metric: Metric): number {
@@ -246,10 +270,10 @@ function bucketize(txs: Transaction[], by: GroupBy): Map<string, Bucket> {
   const m = new Map<string, Bucket>()
   for (const t of txs) {
     const k = keyOf(t, by)
-    const b = m.get(k) ?? { expense: 0, income: 0, count: 0, expenseCount: 0 }
+    const b = m.get(k) ?? { expense: 0, income: 0, count: 0, expenseCount: 0, incomeCount: 0 }
     b.count++
     if (t.type === 'expense') { b.expense += t.amount; b.expenseCount++ }
-    if (t.type === 'income') b.income += t.amount
+    if (t.type === 'income') { b.income += t.amount; b.incomeCount++ }
     m.set(k, b)
   }
   return m
@@ -274,10 +298,13 @@ export function buildReport(
       label: labelOf(key, by, maps),
       color: colorOf(key, by, maps, i),
       value,
-      count: b.count,
+      count: metricCount(b, metric),
       expenseCount: b.expenseCount,
       share: 0,
-      delta: compareTxs.length && prev !== 0 ? ((value - prev) / Math.abs(prev)) * 100 : null,
+      // именно `> 0`, а не «истинность длины»: `compareTxs.length && …` давало
+      // не `null`, а `0`, и в выгрузке появлялась графа «изменение 0,0%»
+      // там, где сравнивать было не с чем
+      delta: compareTxs.length > 0 && prev !== 0 ? ((value - prev) / Math.abs(prev)) * 100 : null,
     }
   })
 
@@ -348,7 +375,9 @@ export function reportToCsv(rows: ReportRow[], by: GroupBy, metric: Metric, titl
 export function rawToCsv(txs: Transaction[], maps: LookupMaps, title: string): string {
   const accName = new Map(maps.accounts.map(a => [a.id, a.name]))
   const profName = new Map(maps.profiles.map(p => [p.id, p.name]))
-  const head = ['Дата', 'Время', 'Тип', 'Сумма', 'Категория', 'Счёт', 'Счёт зачисления',
+  // «Раздел» отдельной колонкой: операция хранит подкатегорию («Озон»),
+  // и без раздела свести выгрузку по «Товарам» в Excel невозможно
+  const head = ['Дата', 'Время', 'Тип', 'Сумма', 'Раздел', 'Категория', 'Счёт', 'Счёт зачисления',
     'Профиль', 'Название', 'Комментарий', 'Вне статистики']
   const body = [...txs]
     .sort((a, b) => b.date.localeCompare(a.date))
@@ -359,6 +388,7 @@ export function rawToCsv(txs: Transaction[], maps: LookupMaps, title: string): s
       formatTime(t.date),
       t.type === 'expense' ? 'Расход' : t.type === 'income' ? 'Доход' : 'Перевод',
       num(toMajor(t.amount).toFixed(2)),
+      categoryName(rootCategoryId(t.categoryId)),
       categoryName(t.categoryId),
       accName.get(t.accountId) ?? t.accountId,
       t.toAccountId ? (accName.get(t.toAccountId) ?? t.toAccountId) : '',

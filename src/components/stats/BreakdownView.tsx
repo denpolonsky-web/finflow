@@ -9,8 +9,9 @@ import { Card, Empty } from './Card'
 import { AXIS_TICK, CURSOR_FILL, shortMoney, type ViewCtx } from './types'
 import { formatMoney, plural } from '../../utils/format'
 import { toMajor } from '../../utils/money'
-import { buildReport, keyOf, type GroupBy, type Metric } from '../../utils/report'
+import { buildReport, keyOf, type GroupBy, type Metric, type ReportRow } from '../../utils/report'
 import { statsOnly } from '../../utils/analytics'
+import { rootCategoryId } from '../../db/categories'
 
 interface Props extends ViewCtx {
   groupBy: GroupBy
@@ -36,10 +37,34 @@ interface Props extends ViewCtx {
 export function BreakdownView(props: Props) {
   const { txs, prevTxs, maps, colors, modes, setMode, range, drill, groupBy, metric, totalLabel, icons, forceBars } = props
 
+  const stats = useMemo(() => statsOnly(txs), [txs])
   const rows = useMemo(
-    () => buildReport(statsOnly(txs), groupBy, metric, maps, statsOnly(prevTxs)),
-    [txs, prevTxs, groupBy, metric, maps],
+    () => buildReport(stats, groupBy, metric, maps, statsOnly(prevTxs)),
+    [stats, prevTxs, groupBy, metric, maps],
   )
+
+  /**
+   * Подкатегории внутри раздела: «Магнит» и «Пятёрочка» внутри «Продуктов».
+   * Разрез «Категория» сворачивает операции к разделу (`keyOf`), и без этой
+   * раскладки конкретика пропадала бы совсем — а она и есть то, ради чего
+   * магазины заводятся отдельно.
+   *
+   * Доля считается ОТ РАЗДЕЛА, а не от всех расходов: «Магнит — 60%» должно
+   * читаться как «60% продуктовых трат». Сумма долей меньше 100%, если часть
+   * операций заведена прямо на раздел, — так и должно быть.
+   */
+  const kids = useMemo(() => {
+    const m = new Map<string, ReportRow[]>()
+    if (groupBy !== 'category') return m
+    for (const r of rows) {
+      const inside = stats.filter(t => t.categoryId !== r.key && rootCategoryId(t.categoryId) === r.key)
+      if (!inside.length) continue
+      const sub = buildReport(inside, 'subcategory', metric, maps)
+        .map(s => ({ ...s, share: r.value !== 0 ? (Math.abs(s.value) / Math.abs(r.value)) * 100 : 0 }))
+      if (sub.length) m.set(r.key, sub)
+    }
+    return m
+  }, [rows, stats, groupBy, metric, maps])
   const total = rows.reduce((s, r) => s + r.value, 0)
   const count = rows.reduce((s, r) => s + r.count, 0)
   const mode = forceBars ? 'bars' : modes.breakdown
@@ -147,32 +172,57 @@ export function BreakdownView(props: Props) {
       </Card>
 
       {/* ── Подробная разбивка ── */}
-      <Card title="Подробно" hint="Сумма, доля, число операций и изменение к прошлому периоду">
+      <Card title="Подробно"
+        hint={kids.size > 0
+          ? 'Сумма, доля и изменение к прошлому периоду. Под разделом — из каких магазинов он сложился'
+          : 'Сумма, доля, число операций и изменение к прошлому периоду'}>
         <div className="flex flex-col gap-3">
           {rows.map(r => (
-            <button key={r.key} onClick={() => open(r.key, r.label, r.value)} className="w-full text-left">
-              <div className="flex items-center justify-between mb-1 gap-2">
-                <p className="text-text-primary text-sm flex items-center gap-1.5 min-w-0">
-                  {icons && <CategoryIcon id={r.key} size={16} />}
-                  <span className="truncate">{r.label}</span>
-                  <span className="text-text-secondary text-xs flex-none">×{r.count}</span>
-                </p>
-                <div className="flex items-center gap-2 flex-none">
-                  {r.delta != null && Math.abs(r.delta) >= 5 && (
-                    <span className="text-[10px] font-semibold"
-                      style={{ color: r.delta > 0 ? colors.expense : colors.income }}>
-                      {r.delta > 0 ? '+' : ''}{r.delta.toFixed(0)}%
-                    </span>
-                  )}
-                  <span className="text-text-primary text-xs font-semibold">{formatMoney(r.value, true)}</span>
-                  <span className="text-text-secondary text-[11px] w-9 text-right">{r.share.toFixed(0)}%</span>
+            <div key={r.key}>
+              <button onClick={() => open(r.key, r.label, r.value)} className="w-full text-left">
+                <div className="flex items-center justify-between mb-1 gap-2">
+                  <p className="text-text-primary text-sm flex items-center gap-1.5 min-w-0">
+                    {icons && <CategoryIcon id={r.key} size={16} />}
+                    <span className="truncate">{r.label}</span>
+                    <span className="text-text-secondary text-xs flex-none">×{r.count}</span>
+                  </p>
+                  <div className="flex items-center gap-2 flex-none">
+                    {r.delta != null && Math.abs(r.delta) >= 5 && (
+                      <span className="text-[10px] font-semibold"
+                        style={{ color: r.delta > 0 ? colors.expense : colors.income }}>
+                        {r.delta > 0 ? '+' : ''}{r.delta.toFixed(0)}%
+                      </span>
+                    )}
+                    <span className="text-text-primary text-xs font-semibold">{formatMoney(r.value, true)}</span>
+                    <span className="text-text-secondary text-[11px] w-9 text-right">{r.share.toFixed(0)}%</span>
+                  </div>
                 </div>
-              </div>
-              <div className="h-1.5 rounded-full bg-bg-card2 overflow-hidden">
-                <div className="h-full rounded-full transition-all"
-                  style={{ width: `${Math.max(2, r.share)}%`, background: r.color }} />
-              </div>
-            </button>
+                <div className="h-1.5 rounded-full bg-bg-card2 overflow-hidden">
+                  <div className="h-full rounded-full transition-all"
+                    style={{ width: `${Math.max(2, r.share)}%`, background: r.color }} />
+                </div>
+              </button>
+
+              {/* подкатегории раздела — с отступом и своей долей внутри него */}
+              {(kids.get(r.key) ?? []).map(k => (
+                <button key={k.key} className="w-full text-left mt-1.5 pl-4 flex items-center gap-2"
+                  onClick={() => drill({
+                    title: k.label,
+                    subtitle: `${r.label} · ${range.label} · ${formatMoney(k.value)}`,
+                    source: 'period',
+                    categoryId: k.key,
+                    match: t => t.categoryId === k.key
+                      && (metric === 'income' ? t.type === 'income' : t.type === 'expense'),
+                  })}>
+                  <span className="w-1.5 h-1.5 rounded-full flex-none" style={{ background: k.color }} />
+                  <CategoryIcon id={k.key} size={14} />
+                  <span className="text-text-secondary text-xs truncate flex-1">{k.label}</span>
+                  <span className="text-text-secondary text-xs flex-none">×{k.count}</span>
+                  <span className="text-text-primary text-xs font-medium flex-none">{formatMoney(k.value, true)}</span>
+                  <span className="text-text-secondary text-[11px] w-9 text-right flex-none">{k.share.toFixed(0)}%</span>
+                </button>
+              ))}
+            </div>
           ))}
         </div>
       </Card>

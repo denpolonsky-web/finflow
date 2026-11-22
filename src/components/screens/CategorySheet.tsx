@@ -1,10 +1,13 @@
-import { useState } from 'react'
-import { Loader2, Trash2, EyeOff, Eye } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { Loader2, Trash2, EyeOff, Eye, ImagePlus, X } from 'lucide-react'
 import {
   createCategory, updateCategory, deleteCategory, showCategory, isBuiltIn, isImageIcon,
+  topLevelCategories, categoryChildren, isEssential,
 } from '../../db/categories'
+import { CategoryIcon } from '../ui/CategoryIcon'
 import { useApp } from '../../store/AppContext'
 import { Sheet, Field, inputCls, primaryBtn } from '../ui/Sheet'
+import { fileToLogo } from '../../utils/logo'
 import type { Category } from '../../types'
 
 const ICONS = [
@@ -38,18 +41,48 @@ export function CategorySheet({ category, onClose }: Props) {
   const [type, setType] = useState<'expense' | 'income'>(
     category?.type === 'income' ? 'income' : 'expense',
   )
-  const [essential, setEssential] = useState(Boolean(category?.essential))
+  // у подкатегории признак может быть унаследован от раздела — показываем
+  // то, как он считается на самом деле, иначе галочка противоречила бы
+  // «Структуре расходов»
+  const [essential, setEssential] = useState(category ? isEssential(category.id) : false)
+  const [parentId, setParentId] = useState<string | null>(category?.parentId ?? null)
   const [busy, setBusy] = useState(false)
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  /**
+   * Логотип с диска. Картинка ужимается до квадрата 96 px и кладётся в тот же
+   * `icon` `data:`-строкой — туда, где у встроенных брендов лежит путь
+   * `/shops/*.png`. Поле ввода обнуляется, иначе повторный выбор того же файла
+   * не вызовет `change` и будет выглядеть как «не сработало».
+   */
+  async function pickLogo(file: File | undefined) {
+    if (!file) return
+    try {
+      setIcon(await fileToLogo(file))
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Не удалось загрузить логотип')
+    } finally {
+      if (fileRef.current) fileRef.current.value = ''
+    }
+  }
+
+  /**
+   * Своих детей иметь нельзя и одновременно лежать внутри раздела: уровень
+   * вложенности ровно один. У категории с подкатегориями выбор раздела просто
+   * не показываем — так понятнее, чем молча отбрасывать его при сохранении.
+   */
+  const hasChildren = category ? categoryChildren(category.id).length > 0 : false
+  const parents = topLevelCategories(type).filter(c => c.id !== category?.id)
 
   async function save() {
     if (busy || !name.trim()) return
     setBusy(true)
     try {
       if (category) {
-        await updateCategory(category.id, { name, icon, color, type, essential })
+        await updateCategory(category.id, { name, icon, color, type, essential, parentId })
         showToast('Категория обновлена')
       } else {
-        await createCategory({ name, icon, color, type, essential })
+        await createCategory({ name, icon, color, type, essential, parentId })
         showToast('Категория добавлена')
       }
       onClose()
@@ -85,7 +118,7 @@ export function CategorySheet({ category, onClose }: Props) {
         <Field label="Тип">
           <div className="grid grid-cols-2 gap-2">
             {([['expense', 'Расход'], ['income', 'Доход']] as const).map(([id, label]) => (
-              <button key={id} onClick={() => setType(id)} disabled={builtIn}
+              <button key={id} onClick={() => { setType(id); setParentId(null) }} disabled={builtIn}
                 className={`py-2.5 rounded-xl text-xs font-semibold transition-all disabled:opacity-40 ${
                   type === id ? 'bg-accent text-white' : 'bg-bg-card2 text-text-secondary'}`}>
                 {label}
@@ -99,18 +132,63 @@ export function CategorySheet({ category, onClose }: Props) {
           )}
         </Field>
 
+        {/* Раздел: категория либо сама раздел, либо конкретика внутри одного
+            из них («Пятёрочка» внутри «Продуктов»). Операция хранит
+            подкатегорию, а разрезы, бюджеты и аномалии считают её по разделу. */}
+        {!hasChildren && (
+          <Field label="Раздел">
+            <div className="flex flex-wrap gap-2">
+              <button onClick={() => setParentId(null)}
+                className={`px-3 py-2 rounded-xl text-xs font-semibold transition-all ${
+                  parentId === null ? 'bg-accent text-white' : 'bg-bg-card2 text-text-secondary'}`}>
+                Сам раздел
+              </button>
+              {parents.map(p => (
+                <button key={p.id} onClick={() => setParentId(p.id)}
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium transition-all ${
+                    parentId === p.id ? 'bg-accent text-white' : 'bg-bg-card2 text-text-secondary'}`}>
+                  <CategoryIcon id={p.id} size={14} /> {p.name}
+                </button>
+              ))}
+            </div>
+            <p className="text-text-muted text-[11px] mt-1.5">
+              Внутри раздела траты складываются с ним: «Магнит» уходит
+              в «Продукты», «Озон» — в «Товары». В списке операций и в выгрузке
+              остаётся сам магазин.
+            </p>
+          </Field>
+        )}
+
         <Field label="Значок">
-          {/* У маркетплейсов значок — логотип, а не эмодзи. Показываем его
-              отдельно: иначе в сетке ничего не подсвечено и кажется, что
-              значок не выбран. Выбор эмодзи логотип заменит. */}
-          {isImageIcon(icon) && (
-            <div className="flex items-center gap-2 mb-2">
-              <img src={icon} alt="" className="w-10 h-10 rounded-xl object-cover" />
-              <p className="text-text-muted text-[11px]">
-                Сейчас стоит логотип. Выберите эмодзи, чтобы заменить его.
+          {/* Логотип и эмодзи — одно и то же поле `icon`, поэтому выбор
+              взаимоисключающий: эмодзи заменяет логотип и наоборот. Текущий
+              логотип показываем отдельно — иначе в сетке эмодзи ничего
+              не подсвечено и кажется, что значок не выбран. */}
+          <div className="flex items-center gap-2 mb-2">
+            {isImageIcon(icon)
+              ? <img src={icon} alt="" className="w-12 h-12 rounded-xl object-cover flex-none" />
+              : <span className="w-12 h-12 rounded-xl bg-bg-card2 flex items-center justify-center text-2xl flex-none">{icon}</span>}
+            <div className="flex flex-col gap-1.5 min-w-0">
+              <div className="flex gap-1.5">
+                <button onClick={() => fileRef.current?.click()}
+                  className="flex items-center gap-1.5 bg-bg-card2 rounded-lg px-2.5 py-1.5 text-[11px] text-text-secondary">
+                  <ImagePlus size={13} /> {isImageIcon(icon) ? 'Другой логотип' : 'Загрузить логотип'}
+                </button>
+                {isImageIcon(icon) && (
+                  <button onClick={() => setIcon(ICONS[0])}
+                    className="flex items-center gap-1 bg-bg-card2 rounded-lg px-2.5 py-1.5 text-[11px] text-text-muted">
+                    <X size={12} /> Убрать
+                  </button>
+                )}
+              </div>
+              <p className="text-text-muted text-[10px] leading-snug">
+                Картинка обрежется по центру в квадрат 96 px и уедет вместе
+                с категорией на другие устройства.
               </p>
             </div>
-          )}
+          </div>
+          <input ref={fileRef} type="file" accept="image/*" className="hidden"
+            onChange={e => { void pickLogo(e.target.files?.[0]) }} />
           <div className="flex flex-wrap gap-2">
             {ICONS.map(ic => (
               <button key={ic} onClick={() => setIcon(ic)}

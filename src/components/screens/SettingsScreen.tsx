@@ -241,13 +241,24 @@ export function SettingsScreen({ syncStatus, pending, dead, lastError, onSync, o
         <div>
           <p className="text-text-secondary text-xs uppercase tracking-widest">Бюджеты по категориям</p>
           <p className="text-text-muted text-[11px] mt-1">
-            Месячный лимит. Пустое поле — бюджет снят.
+            Месячный лимит на раздел — вместе с его подкатегориями.
+            Пустое поле — бюджет снят.
           </p>
         </div>
+        {/* Лимит задаётся на РАЗДЕЛ: он и так считает траты всех своих
+            подкатегорий (`inCategory` в `budgetRows`). Отдельная строка на
+            каждый магазин означала бы лимит на «Магнит» рядом с лимитом на
+            «Продукты», который его уже включает, — и перерасход считался бы
+            дважды. */}
         <div className="flex flex-col gap-2">
-          {selectableCategories('expense').map(c => (
-            <BudgetRow key={c.id} categoryId={c.id} amount={budgetFor(c.id)?.amount ?? null} />
-          ))}
+          {selectableCategories('expense')
+            // подкатегорию показываем, только если лимит на ней УЖЕ стоит:
+            // он мог остаться с версии, где магазины были отдельными разделами,
+            // и без этой строки снять его было бы нечем
+            .filter(c => !c.parentId || budgetFor(c.id))
+            .map(c => (
+              <BudgetRow key={c.id} categoryId={c.id} amount={budgetFor(c.id)?.amount ?? null} />
+            ))}
         </div>
         {budgets.length > 0 && (
           <p className="text-text-muted text-[11px]">
@@ -270,15 +281,33 @@ export function SettingsScreen({ syncStatus, pending, dead, lastError, onSync, o
           </button>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          {visibleCategories.map(c => (
-            <button key={c.id} onClick={() => setEditCategory(c)}
-              className="flex items-center gap-1.5 bg-bg-card2 rounded-xl px-3 py-2 text-xs text-text-secondary">
-              <CategoryIcon id={c.id} size={16} />
-              <span>{c.name}</span>
-              {c.essential && <span className="text-text-muted text-[10px]">обяз.</span>}
-            </button>
-          ))}
+        {/* Раздел и его подкатегории — одной строкой: так видно, что «Магнит»
+            не отдельная статья расходов, а конкретика внутри «Продуктов».
+            Порядок берётся из справочника (`sortNested`), он же порядок выбора
+            при вводе операции. */}
+        <div className="flex flex-col gap-2">
+          {visibleCategories
+            // своей строкой идут разделы и «сироты» — подкатегории, чей раздел
+            // спрятан: иначе они пропали бы из настроек совсем
+            .filter(c => !c.parentId || !visibleCategories.some(p => p.id === c.parentId))
+            .map(c => (
+              <div key={c.id} className="flex flex-wrap items-center gap-1.5">
+                <button onClick={() => setEditCategory(c)}
+                  className="flex items-center gap-1.5 bg-bg-card2 rounded-xl px-3 py-2 text-xs text-text-secondary">
+                  <CategoryIcon id={c.id} size={16} />
+                  <span>{c.name}</span>
+                  {c.essential && <span className="text-text-muted text-[10px]">обяз.</span>}
+                </button>
+                {visibleCategories.filter(k => k.parentId === c.id).map(k => (
+                  <button key={k.id} onClick={() => setEditCategory(k)}
+                    className="flex items-center gap-1.5 bg-bg-card2/60 rounded-lg pl-1.5 pr-2.5 py-1.5 text-[11px] text-text-muted border-l-2"
+                    style={{ borderLeftColor: k.color }}>
+                    <CategoryIcon id={k.id} size={14} />
+                    <span>{k.name}</span>
+                  </button>
+                ))}
+              </div>
+            ))}
         </div>
 
         {hiddenCategories.length > 0 && (

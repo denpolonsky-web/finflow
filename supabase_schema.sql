@@ -117,6 +117,10 @@ create table if not exists categories (
   icon        text default '🏷️',
   color       text default '#607D8B',
   type        text not null default 'expense',
+  -- раздел, внутри которого живёт категория; null — верхний уровень.
+  -- Внешнего ключа нет намеренно: встроенные разделы в этой таблице не лежат,
+  -- и ссылка на 'groceries' не нашла бы строки.
+  parent_id   text,
   essential   boolean default false,
   is_archived smallint not null default 0,
   is_custom   smallint not null default 0,
@@ -168,6 +172,9 @@ alter table transactions add column if not exists profile_id text;
 -- База для расчёта темпа цели; появилась после версии 3.
 -- Без неё upsert целей отваливается с ошибкой и уезжает в dead-letter.
 alter table goals add column if not exists start_amount bigint;
+-- Вложенность категорий: подкатегория внутри раздела («Пятёрочка» в «Продуктах»).
+-- Без неё upsert категорий отвергается сервером и уезжает в dead-letter.
+alter table categories add column if not exists parent_id text;
 
 create index if not exists idx_tx_user_updated   on transactions (user_id, updated_at);
 create index if not exists idx_tx_user_profile   on transactions (user_id, profile_id);

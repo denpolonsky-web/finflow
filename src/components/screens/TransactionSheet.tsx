@@ -12,7 +12,7 @@ import { useApp } from '../../store/AppContext'
 import { useProfile } from '../../store/ProfileContext'
 import { Sheet, Field, inputCls, primaryBtn } from '../ui/Sheet'
 import { MoneyInput } from '../ui/MoneyInput'
-import { CategoryIcon } from '../ui/CategoryIcon'
+import { CategoryPicker } from '../ui/CategoryPicker'
 import {
   amountColor, loadAmountColors, loadKeypadPrefs, saveKeypadPrefs,
   type KeypadPrefs, type PadLayout,
@@ -274,15 +274,9 @@ export function TransactionSheet({ tx, onClose }: Props) {
 
           {type !== 'transfer' && (
             <Field label="Категория">
-              <div className="flex flex-wrap gap-2">
-                {categories.map(c => (
-                  <button key={c.id} onClick={() => setCategoryId(c.id)}
-                    className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium transition-all ${
-                      categoryId === c.id ? 'bg-accent text-white' : 'bg-bg-card2 text-text-secondary'}`}>
-                    <CategoryIcon id={c.id} size={16} /> {c.name}
-                  </button>
-                ))}
-              </div>
+              {/* Кучками: один экран — один раздел со своими подкатегориями,
+                  между разделами листаем вбок. Разбор — в `CategoryPicker`. */}
+              <CategoryPicker categories={categories} value={categoryId} onChange={setCategoryId} />
             </Field>
           )}
 

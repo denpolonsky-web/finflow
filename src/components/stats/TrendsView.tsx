@@ -11,7 +11,7 @@ import { Card, Empty } from './Card'
 import { AXIS_TICK, CURSOR_FILL, GRID_COLOR, shortMoney, type ViewCtx } from './types'
 import { formatDateShort, formatMoney, monthTitle } from '../../utils/format'
 import { toMajor } from '../../utils/money'
-import { detectSubscriptions, inBucket, monthlyTotals, timeSeries } from '../../utils/analytics'
+import { detectSubscriptions, inBucket, monthlyTotals, subscriptionKey, timeSeries } from '../../utils/analytics'
 
 /**
  * Тренды: как менялись доходы и расходы по месяцам.
@@ -117,14 +117,16 @@ export function TrendsView(ctx: ViewCtx) {
           </div>
           <div className="flex flex-col gap-2.5">
             {subs.map(s => (
-              /* ключ по названию + сумме: detectSubscriptions группирует ещё и по
-                 сумме, и две группы с одним названием давали одинаковый ключ */
-              <button key={`${s.title}|${s.amount}`} className="flex items-center gap-3 text-left"
+              /* ключ группы, а не одно название: `detectSubscriptions`
+                 группирует ещё и по сумме, и две группы с одним названием
+                 давали одинаковый React-ключ, а по нажатию — общий список
+                 операций вместо своего */
+              <button key={s.key} className="flex items-center gap-3 text-left"
                 onClick={() => drill({
                   title: s.title,
                   subtitle: `${s.count} списаний`,
                   source: 'all',
-                  match: t => t.title.trim().toLowerCase() === s.title.trim().toLowerCase(),
+                  match: t => t.type === 'expense' && subscriptionKey(t) === s.key,
                 })}>
                 <CategoryIcon id={s.categoryId} size={22} />
                 <div className="flex-1 min-w-0">

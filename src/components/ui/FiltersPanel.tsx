@@ -45,6 +45,21 @@ export function FiltersPanel({ filters, onChange, maps, showProfiles }: Props) {
 
   const patch = (p: Partial<ReportFilters>) => onChange({ ...filters, ...p })
 
+  /**
+   * Чипы разделов и их подкатегорий. Подкатегория идёт сразу за разделом
+   * и помечена точкой: иначе «Магнит» и «Продукты» в одной куче выглядят как
+   * два равноправных раздела, а они не равноправны — выбор раздела забирает
+   * и все его подкатегории (`expandCategoryIds` в `applyFilters`).
+   */
+  const chips = (picked: string[], cls: (on: boolean) => string, onPick: (id: string) => void) =>
+    categories.map(c => (
+      <button key={c.id} onClick={() => onPick(c.id)}
+        className={`${cls(picked.includes(c.id))} ${c.parentId ? 'opacity-90' : ''}`}>
+        {c.parentId && <span className="opacity-50 mr-0.5">·</span>}
+        <CategoryIcon id={c.id} size={14} /> {c.name}
+      </button>
+    ))
+
   function reset() {
     onChange(EMPTY_FILTERS)
     setMinDraft(''); setMaxDraft('')
@@ -78,13 +93,11 @@ export function FiltersPanel({ filters, onChange, maps, showProfiles }: Props) {
       <div>
         <p className="text-text-muted text-[10px] uppercase tracking-wider mb-1.5">Только эти категории</p>
         <div className="flex gap-2 flex-wrap max-h-32 overflow-y-auto">
-          {categories.map(c => (
-            <button key={c.id} onClick={() => patch({ categoryIds: toggle(filters.categoryIds, c.id) })}
-              className={chip(filters.categoryIds.includes(c.id))}>
-              <CategoryIcon id={c.id} size={14} /> {c.name}
-            </button>
-          ))}
+          {chips(filters.categoryIds, chip, id => patch({ categoryIds: toggle(filters.categoryIds, id) }))}
         </div>
+        <p className="text-text-muted text-[10px] mt-1.5">
+          Раздел забирает и свои подкатегории: «Товары» — это и Озон, и ВБ.
+        </p>
       </div>
 
       <div>
@@ -92,12 +105,8 @@ export function FiltersPanel({ filters, onChange, maps, showProfiles }: Props) {
           <Ban size={10} /> Исключить категории
         </p>
         <div className="flex gap-2 flex-wrap max-h-32 overflow-y-auto">
-          {categories.map(c => (
-            <button key={c.id} onClick={() => patch({ excludeCategoryIds: toggle(filters.excludeCategoryIds, c.id) })}
-              className={chipNegative(filters.excludeCategoryIds.includes(c.id))}>
-              <CategoryIcon id={c.id} size={14} /> {c.name}
-            </button>
-          ))}
+          {chips(filters.excludeCategoryIds, chipNegative,
+            id => patch({ excludeCategoryIds: toggle(filters.excludeCategoryIds, id) }))}
         </div>
         <p className="text-text-muted text-[10px] mt-1.5">
           Исключение сильнее включения: названная в обоих списках категория не попадёт в выборку.

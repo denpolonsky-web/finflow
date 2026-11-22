@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db'
-import { categoryName } from '../../db/categories'
+import { categoryName, inCategory } from '../../db/categories'
 import { CategoryIcon } from '../ui/CategoryIcon'
 import { Card, Loading } from './Card'
 import type { ViewCtx } from './types'
@@ -48,7 +48,9 @@ export function BudgetsView(ctx: ViewCtx) {
               subtitle: `${formatMoney(r.spent)} из ${formatMoney(r.budget.amount)}`,
               source: 'period',
               categoryId: r.budget.categoryId,
-              match: t => t.categoryId === r.budget.categoryId && t.type === 'expense',
+              // те же операции, что посчитал `budgetRows`: лимит на раздел
+              // ловит и его подкатегории, иначе список не сошёлся бы с суммой
+              match: t => inCategory(t.categoryId, r.budget.categoryId) && t.type === 'expense',
             })}
             className="text-left bg-bg-card border border-border rounded-2xl p-4">
             <div className="flex items-center justify-between mb-2">
