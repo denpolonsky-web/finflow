@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react'
+import type { QuickAdd } from '../utils/quickAdd'
 import type { TabId, Transaction } from '../types'
 
 /**
@@ -11,6 +12,14 @@ export interface AppState {
   setActiveTab: (t: TabId) => void
   isAddOpen: boolean
   openAdd: () => void
+  /**
+   * Открыть форму с предзаполненными полями (быстрый ввод по ссылке).
+   * Отдельным методом, а не аргументом `openAdd`: тот висит прямо на `onClick`
+   * кнопки «+», и в аргумент прилетало бы событие мыши.
+   */
+  openQuickAdd: (draft: QuickAdd) => void
+  /** Черновик для открытой формы; null — форму открыли кнопкой «+». */
+  addDraft: QuickAdd | null
   closeAdd: () => void
   editTx: Transaction | null
   setEditTx: (t: Transaction | null) => void

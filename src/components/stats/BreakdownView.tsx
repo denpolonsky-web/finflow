@@ -6,9 +6,8 @@ import { CategoryIcon } from '../ui/CategoryIcon'
 import { ChartTooltip } from '../ui/ChartTooltip'
 import { Segmented } from '../ui/Segmented'
 import { Card, Empty } from './Card'
-import { AXIS_TICK, CURSOR_FILL, shortMoney, type ViewCtx } from './types'
+import { AXIS_TICK, CURSOR_FILL, moneyPoints, shortMoney, type ViewCtx } from './types'
 import { formatMoney, plural } from '../../utils/format'
-import { toMajor } from '../../utils/money'
 import { buildReport, keyOf, type GroupBy, type Metric, type ReportRow } from '../../utils/report'
 import { statsOnly } from '../../utils/analytics'
 import { rootCategoryId } from '../../db/categories'
@@ -87,14 +86,18 @@ export function BreakdownView(props: Props) {
   const head = rows.slice(0, TOP)
   const rest = rows.slice(TOP)
   const restSum = rest.reduce((s, r) => s + r.value, 0)
-  const pie = restSum > 0
-    ? [...head.map(r => ({ ...r })), {
+  /** Строки кольца — в КОПЕЙКАХ: из них берут суммы легенда и drill. */
+  const slices: ReportRow[] = restSum > 0
+    ? [...head, {
       key: '__rest', label: `Ещё ${rest.length}`, color: '#44445E',
       value: restSum, count: 0, expenseCount: 0,
       share: (restSum / Math.max(1, total)) * 100, delta: null,
     }]
     : head
-  const bars = rows.slice(0, 14).map(r => ({ key: r.key, label: r.label, value: toMajor(r.value), fill: r.color }))
+  // В recharts уходят РУБЛИ (см. `moneyPoints`), а суммы для подписей и drill
+  // берутся из `slices`/`rows` по ключу — никогда из payload графика.
+  const pie = moneyPoints(slices)
+  const bars = moneyPoints(rows.slice(0, 14))
 
   return (
     <>
@@ -130,18 +133,18 @@ export function BreakdownView(props: Props) {
               <PieChart>
                 <Pie data={pie} dataKey="value" nameKey="label" innerRadius={42} outerRadius={66}
                   paddingAngle={2} startAngle={90} endAngle={-270} className="cursor-pointer"
-                  onClick={(d: { payload?: { key?: string; label?: string; value?: number } }) => {
-                    const p = d?.payload
-                    if (p?.key && p.key !== '__rest') open(p.key, p.label ?? '', p.value ?? 0)
+                  onClick={(d: { payload?: { key?: string } }) => {
+                    const row = slices.find(r => r.key === d?.payload?.key)
+                    if (row && row.key !== '__rest') open(row.key, row.label, row.value)
                   }}>
-                  {pie.map(r => <Cell key={r.key} fill={r.color} stroke="transparent" />)}
+                  {pie.map(p => <Cell key={p.key} fill={p.fill} stroke="transparent" />)}
                 </Pie>
                 <Tooltip content={<ChartTooltip title={it => String(it.payload?.label ?? '')} hint="Нажмите — операции" />} />
               </PieChart>
             </ResponsiveContainer>
             </div>
             <div className="flex flex-col gap-1.5 flex-1 min-w-0">
-              {pie.map(r => (
+              {slices.map(r => (
                 <button key={r.key} disabled={r.key === '__rest'}
                   onClick={() => open(r.key, r.label, r.value)}
                   className="flex items-center gap-2 text-left min-w-0 disabled:cursor-default">

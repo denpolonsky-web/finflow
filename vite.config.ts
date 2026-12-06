@@ -41,6 +41,26 @@ export default defineConfig({
           { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' },
           { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
+        /**
+         * Долгое нажатие по иконке приложения. Понимает только Android —
+         * iOS ярлыки манифеста игнорирует, там ту же ссылку открывает команда
+         * из Shortcuts.app (см. `SHORTCUTS.md`). Разбор параметров —
+         * `src/utils/quickAdd.ts`.
+         */
+        shortcuts: [
+          {
+            name: 'Записать расход',
+            short_name: 'Расход',
+            url: '/?add=expense',
+            icons: [{ src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png' }],
+          },
+          {
+            name: 'Записать доход',
+            short_name: 'Доход',
+            url: '/?add=income',
+            icons: [{ src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png' }],
+          },
+        ],
       },
     }),
   ],

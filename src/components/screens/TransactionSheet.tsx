@@ -17,6 +17,7 @@ import {
   amountColor, loadAmountColors, loadKeypadPrefs, saveKeypadPrefs,
   type KeypadPrefs, type PadLayout,
 } from '../../utils/uiPrefs'
+import type { QuickAdd } from '../../utils/quickAdd'
 import type { Transaction, TransactionType } from '../../types'
 
 /**
@@ -33,6 +34,11 @@ const PAD_KEYS: Record<PadLayout, string[]> = {
 interface Props {
   /** null — новая операция */
   tx: Transaction | null
+  /**
+   * Предзаполнение для новой операции (быстрый ввод по ссылке, `utils/quickAdd`).
+   * При правке не используется: у операции уже есть свои значения.
+   */
+  draft?: QuickAdd | null
   onClose: () => void
 }
 
@@ -42,7 +48,7 @@ interface Props {
  * висела в дереве всегда и переносила пропсы в стейт эффектом: лишний кадр
  * со старыми данными и каскад перерисовок.
  */
-export function TransactionSheet({ tx, onClose }: Props) {
+export function TransactionSheet({ tx, draft, onClose }: Props) {
   const { showToast } = useApp()
   const { profiles, canSeeAll } = useProfile()
   const isEdit = Boolean(tx)
@@ -52,15 +58,18 @@ export function TransactionSheet({ tx, onClose }: Props) {
     [],
   )
 
-  const [type, setType] = useState<TransactionType>(tx?.type ?? 'expense')
-  const [amountStr, setAmountStr] = useState(tx ? minorToInput(tx.amount) : '0')
-  const [pickedCategoryId, setCategoryId] = useState(tx?.categoryId ?? 'groceries')
+  const [type, setType] = useState<TransactionType>(tx?.type ?? draft?.type ?? 'expense')
+  const [amountStr, setAmountStr] = useState(tx ? minorToInput(tx.amount) : draft?.amountStr ?? '0')
+  const [pickedCategoryId, setCategoryId] = useState(tx?.categoryId ?? draft?.categoryId ?? 'groceries')
   const [pickedAccountId, setAccountId] = useState(tx?.accountId ?? '')
   const [toAccountId, setToAccountId] = useState(tx?.toAccountId ?? '')
-  const [title, setTitle] = useState(tx?.title ?? '')
+  const [title, setTitle] = useState(tx?.title ?? draft?.title ?? '')
   const [comment, setComment] = useState(tx?.comment ?? '')
   const [date, setDate] = useState(() => isoToLocalInput(tx?.date ?? new Date().toISOString()))
-  const [step, setStep] = useState<'amount' | 'details'>(tx ? 'details' : 'amount')
+  // сумма уже пришла ссылкой — показывать блок цифр незачем, сразу к категории
+  const [step, setStep] = useState<'amount' | 'details'>(
+    tx || toMinor(draft?.amountStr ?? '0') > 0 ? 'details' : 'amount',
+  )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [keypad, setKeypad] = useState<KeypadPrefs>(loadKeypadPrefs)

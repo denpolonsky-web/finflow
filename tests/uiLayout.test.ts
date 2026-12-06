@@ -3,6 +3,7 @@ import {
   NAV_TABS, DEFAULT_NAV, STATS_VIEWS, DEFAULT_STATS_VIEWS,
   PERIOD_OPTIONS, DEFAULT_PERIODS, DEFAULT_AMOUNT_COLORS, loadAmountColors,
 } from '../src/utils/uiPrefs'
+import { moneyPoints } from '../src/components/stats/types'
 import { timeSeries, monthlyTotals, topExpenses, inBucket, SERIES_DAY_LIMIT } from '../src/utils/analytics'
 import { getRange } from '../src/utils/period'
 import { toMinor } from '../src/utils/money'
@@ -124,6 +125,28 @@ eq('по убыванию суммы', topExpenses(pool, 3).map(t => t.id), ['c'
 eq('тай-брейк по id — порядок не плавает', topExpenses(pool, 3)[1].id, 'a')
 eq('переводы и доходы не считаются тратами', topExpenses(pool, 10).length, 3)
 eq('предел уважается', topExpenses(pool, 1).length, 1)
+
+// ── Единица измерения графиков ──────────────────────────────────────────────
+// Кольцо «Категорий» получало сырые копейки, и подсказка показывала
+// 2 226 200 ₽ вместо 22 262 ₽ — значение умножалось на 100 дважды:
+// один раз копейками в данных, второй раз в `ChartTooltip`.
+
+const reportRows = [
+  { key: 'food', label: 'Продукты', value: toMinor('22262'), color: '#f00' },
+  { key: 'cafe', label: 'Кафе', value: toMinor('1500,55'), color: '#0f0' },
+  { key: 'zero', label: 'Пусто', value: 0, color: '#00f' },
+]
+const points = moneyPoints(reportRows)
+
+eq('в график уходят рубли, а не копейки', points[0].value, 22262)
+eq('копейки не теряются при переводе', points[1].value, 1500.55)
+eq('ноль остаётся нулём', points[2].value, 0)
+eq('порядок строк сохранён', points.map(p => p.key), ['food', 'cafe', 'zero'])
+eq('подпись переносится без изменений', points[0].label, 'Продукты')
+// recharts красит сектор через `fill`, а не `color`: с прежним именем поля
+// кольцо рисовалось серым по умолчанию
+eq('цвет приходит под именем fill', points[0].fill, '#f00')
+eq('пустой список не роняет', moneyPoints([]), [])
 
 let failed = 0
 for (const [name, pass, d] of checks) { console.log(`${pass ? '  ok  ' : ' FAIL '} ${name}${pass ? '' : ' — ' + d}`); if (!pass) failed++ }

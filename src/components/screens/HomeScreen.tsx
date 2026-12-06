@@ -119,8 +119,9 @@ export function HomeScreen() {
 
       {/* Общий итог. Вторая роль баланс кабинета не видит — только свои траты. */}
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-accent to-indigo-500 p-6">
-        <div className="absolute -top-8 -right-8 w-40 h-40 rounded-full bg-white/5" />
-        <div className="absolute -bottom-10 -left-4 w-32 h-32 rounded-full bg-white/5" />
+        {/* Блики — только оформление, клики сквозь них проходят. */}
+        <div className="absolute -top-8 -right-8 w-40 h-40 rounded-full bg-white/5 pointer-events-none" />
+        <div className="absolute -bottom-10 -left-4 w-32 h-32 rounded-full bg-white/5 pointer-events-none" />
         <p className="text-white/70 text-sm mb-1">
           {canSeeAll ? 'Всего на счетах' : `Мои расходы за ${monthLabel} · ${profile?.name ?? ''}`}
         </p>
@@ -260,7 +261,7 @@ export function HomeScreen() {
               return (
                 <div key={a.id} onClick={() => setActiveTab('accounts')}
                   className={`flex-none w-48 rounded-2xl p-4 relative overflow-hidden bg-gradient-to-br ${bankPreset(a.bank).gradient} cursor-pointer`}>
-                  <div className="absolute -top-4 -right-4 w-24 h-24 rounded-full bg-white/5" />
+                  <div className="absolute -top-4 -right-4 w-24 h-24 rounded-full bg-white/5 pointer-events-none" />
                   <p className="text-white/70 text-xs truncate">{a.name}</p>
                   <p className="text-white text-lg font-bold mt-1">{formatMoney(bal)}</p>
                   <p className="text-white/40 text-[10px] mt-2">

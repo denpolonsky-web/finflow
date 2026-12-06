@@ -15,7 +15,7 @@ import { enqueue } from '../../db/queue'
 import { signOut } from '../../db/auth'
 import { hasSupabase } from '../../db/supabase'
 import { pushAll } from '../../db/sync'
-import { formatMoney } from '../../utils/format'
+import { formatMoney, plural } from '../../utils/format'
 import { toMinor } from '../../utils/money'
 import { useApp } from '../../store/AppContext'
 import { useProfile } from '../../store/ProfileContext'
@@ -34,13 +34,23 @@ import type { SyncStatus } from '../../hooks/useSync'
 import type { Category, Minor, Profile } from '../../types'
 
 /**
- * Строка бюджета. Отдельным компонентом, потому что поле контролируемое и
- * синхронизируется с базой по `key`: прежняя версия была неуправляемой
- * (`defaultValue` + `onBlur`) и не обновлялась, если бюджет менялся не здесь.
- * Запись в базу — на blur, чтобы не писать на каждое нажатие.
+ * Строка бюджета. Отдельным компонентом, потому что поле контролируемое:
+ * прежняя версия была неуправляемой (`defaultValue` + `onBlur`) и не
+ * обновлялась, если бюджет менялся не здесь. Запись в базу — на blur, чтобы
+ * не писать на каждое нажатие.
+ *
+ * Черновик подхватывает новое `amount`: один `useState` тут не годится, потому
+ * что `budgets` приезжают из `useLiveQuery` ПОСЛЕ первого рендера, и строка,
+ * смонтированная с `amount === null`, так и осталась бы пустой при заданном
+ * лимите — а клик по такому полю и уход с него стёрли бы бюджет молча.
  */
 function BudgetRow({ categoryId, amount }: { categoryId: string; amount: Minor | null }) {
   const [draft, setDraft] = useState(() => minorToInput(amount))
+  const [seen, setSeen] = useState(amount)
+  if (seen !== amount) {
+    setSeen(amount)
+    setDraft(minorToInput(amount))
+  }
   return (
     <div className="flex items-center gap-3">
       <span className="text-lg w-6 text-center flex items-center justify-center">
@@ -201,7 +211,9 @@ export function SettingsScreen({ syncStatus, pending, dead, lastError, onSync, o
         </div>
         {counts && (
           <p className="text-text-muted text-[11px]">
-            Локально: {counts.accounts} счетов, {counts.transactions} операций, {counts.postings} проводок
+            Локально: {counts.accounts} {plural(counts.accounts, 'счёт', 'счёта', 'счетов')},{' '}
+            {counts.transactions} {plural(counts.transactions, 'операция', 'операции', 'операций')},{' '}
+            {counts.postings} {plural(counts.postings, 'проводка', 'проводки', 'проводок')}
           </p>
         )}
         {hasSupabase && (

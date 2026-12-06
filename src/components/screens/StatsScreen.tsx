@@ -105,9 +105,19 @@ export function StatsScreen() {
   }, [rawPrevTxs, scope, filters, prevCutoff])
   const allTxs = useMemo(() => applyFilters(scope(rawAllTxs ?? []), filters), [rawAllTxs, scope, filters])
 
+  /**
+   * Сохранение стоит РЯДОМ с `setModes`, а не внутри его апдейтера.
+   * `saveChartModes` поднимает версию настроек и будит подписчиков
+   * (`usePrefsVersion` — нижняя навигация), а апдейтер React выполняет во время
+   * рендера: получалось обновление `BottomNav` прямо посреди рендера
+   * `StatsScreen` — предупреждение в консоли, а в StrictMode ещё и двойная
+   * запись в localStorage.
+   */
   const setMode = useCallback(<K extends keyof ChartModes>(key: K, value: ChartModes[K]) => {
-    setModes(prev => { const next = { ...prev, [key]: value }; saveChartModes(next); return next })
-  }, [])
+    const next = { ...modes, [key]: value }
+    setModes(next)
+    saveChartModes(next)
+  }, [modes])
 
   const ctx: ViewCtx = {
     txs, prevTxs, allTxs, range, prevCutoff, colors, widgets, modes, setMode, maps,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { CloudOff, RefreshCw, AlertTriangle } from 'lucide-react'
 import { useApp } from './store/AppContext'
 import { AppProvider } from './store/AppProvider'
@@ -24,6 +24,7 @@ import { hasSupabase, withTimeout } from './db/supabase'
 import { getSession, onAuthChange, onUserResolved } from './db/auth'
 import { bootstrapSync } from './db/sync'
 import { useSync } from './hooks/useSync'
+import { parseQuickAdd } from './utils/quickAdd'
 import type { TabId } from './types'
 
 const LOCAL_ONLY_KEY = 'finflow.localOnly'
@@ -98,7 +99,7 @@ function Toast() {
 const RESTRICTED_TABS: TabId[] = ['accounts', 'goals']
 
 function AppInner() {
-  const { activeTab, setActiveTab, isAddOpen, closeAdd, editTx, setEditTx } = useApp()
+  const { activeTab, setActiveTab, isAddOpen, openQuickAdd, addDraft, closeAdd, editTx, setEditTx } = useApp()
   const { profile, profiles, canSeeAll, loading: profilesLoading, leaveProfile } = useProfile()
   const [phase, setPhase] = useState<Phase>('booting')
   const [splashText, setSplashText] = useState('Запуск…')
@@ -164,6 +165,25 @@ function AppInner() {
     if (phase !== 'ready' || profilesLoading || profiles.length > 0) return
     void ensureDefaultProfile()
   }, [phase, profilesLoading, profiles.length])
+
+  /**
+   * Быстрый ввод по ссылке: `/?add=1&amount=500` (iOS-«Команды», ярлык на
+   * домашнем экране). Ждём `ready`: до онбординга и входа открывать форму
+   * некуда, а флаг переживёт и выбор профиля.
+   *
+   * Параметры сразу стираем из адреса. Установленная PWA переживает
+   * перезапуски, и иначе любое последующее открытие — да и просто
+   * перезагрузка — снова показывало бы форму с той же суммой.
+   */
+  const quickAddDone = useRef(false)
+  useEffect(() => {
+    if (phase !== 'ready' || quickAddDone.current) return
+    quickAddDone.current = true
+    const draft = parseQuickAdd(window.location.search)
+    if (!draft) return
+    openQuickAdd(draft)
+    window.history.replaceState(null, '', window.location.pathname)
+  }, [phase, openQuickAdd])
 
   if (phase === 'booting') return <Splash text={splashText} />
 
@@ -231,7 +251,7 @@ function AppInner() {
           при переходе с одной операции на другую. */}
       {editTx
         ? <TransactionSheet key={editTx.id} tx={editTx} onClose={() => setEditTx(null)} />
-        : isAddOpen && <TransactionSheet key="new" tx={null} onClose={closeAdd} />}
+        : isAddOpen && <TransactionSheet key="new" tx={null} draft={addDraft} onClose={closeAdd} />}
       <Toast />
     </div>
   )

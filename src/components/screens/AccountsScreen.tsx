@@ -160,7 +160,13 @@ export function AccountsScreen() {
             return (
               <div key={a.id}
                 className={`relative rounded-2xl p-5 overflow-hidden bg-gradient-to-br ${bankPreset(a.bank).gradient} ${a.isArchived ? 'opacity-50' : ''}`}>
-                <div className="absolute -top-6 -right-6 w-28 h-28 rounded-full bg-white/5" />
+                {/*
+                  Блик карточки. `pointer-events-none` обязателен: круг
+                  абсолютный, кнопки справа сверху — в обычном потоке, поэтому
+                  без него круг рисуется поверх них и съедает клики по
+                  «Изменить» и «Удалить».
+                */}
+                <div className="absolute -top-6 -right-6 w-28 h-28 rounded-full bg-white/5 pointer-events-none" />
                 <div className="flex items-start justify-between mb-3">
                   <div className="min-w-0">
                     <p className="text-white/70 text-xs font-medium truncate">{a.name}</p>
